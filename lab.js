@@ -1,12 +1,14 @@
 (function () {
   "use strict";
 
-  var APP_VERSION = "0.2.0";
+  var APP_VERSION = "0.3.0";
   var TIMEOUT_MS = 8000;
   var results = [];
   var runStartedAt = null;
   var runFinishedAt = null;
   var progressTotal = 0;
+  var reportPages = [];
+  var reportPageIndex = 0;
 
   function now() { return new Date().toISOString(); }
   function errorInfo(error) {
@@ -300,6 +302,141 @@
       }
     }
   }
+  function reportStatusLabel(item) {
+    if (item.data && item.data.classification === "configuration-accepted") return "Konfigurace přijata";
+    return ({ ok: "API hlásí podporu", bad: "API hlásí nepodporu", warn: "Varování · výsledek není průkazný", na: "Nedostupné / netestováno" })[item.status] || String(item.status);
+  }
+  function reportRobustness(configuration) {
+    if (!configuration) return "Neuvedena";
+    var parts = [];
+    ["audioCapabilities", "videoCapabilities"].forEach(function (key) {
+      var cap = configuration[key] && configuration[key][0];
+      if (cap) parts.push((key === "audioCapabilities" ? "audio: " : "video: ") + (cap.robustness || "neuvedena"));
+    });
+    return parts.length ? parts.join("; ") : "Neuvedena";
+  }
+  function asJson(value) {
+    try { return JSON.stringify(value, null, 2); }
+    catch (_) { return String(value); }
+  }
+  function makeReportPages() {
+    var pages = [{ title: "Souhrn", items: [], summary: true }];
+    var emeGenericAdded = false;
+    var sections = [
+      { title: "Prostředí a HTTPS", test: function (item) { return item.group.indexOf("Prohl") >= 0 || item.group.indexOf("prost") >= 0; } },
+      { title: "MSE a HTML5 video", test: function (item) { return item.group.indexOf("MSE") >= 0; } },
+      { title: "HLS", test: function (item) { return item.group.indexOf("HLS") >= 0; } },
+      { title: "Widevine EME", test: function (item) {
+        if (!(item.group.indexOf("EME / DRM") >= 0)) return false;
+        if (item.data && item.data.keySystem) return item.data.keySystem === "com.widevine.alpha";
+        if (!emeGenericAdded) { emeGenericAdded = true; return true; }
+        return false;
+      } },
+      { title: "PlayReady EME", test: function (item) { return item.group.indexOf("EME / DRM") >= 0 && !!(item.data && item.data.keySystem && item.data.keySystem.indexOf("com.microsoft.playready") === 0); } },
+      { title: "MediaCapabilities", test: function (item) { return item.group.indexOf("MediaCapabilities") >= 0; } }
+    ];
+    sections.forEach(function (section) {
+      var matched = results.filter(section.test);
+      if (!matched.length) {
+        pages.push({ title: section.title, items: [], empty: true });
+        return;
+      }
+      for (var start = 0; start < matched.length; start += 6) {
+        pages.push({ title: section.title, items: matched.slice(start, start + 6) });
+      }
+    });
+    var assigned = [];
+    pages.forEach(function (page) { (page.items || []).forEach(function (item) { assigned.push(item); }); });
+    var leftovers = results.filter(function (item) { return assigned.indexOf(item) < 0; });
+    for (var extra = 0; extra < leftovers.length; extra += 6) {
+      pages.push({ title: "Ostatní výsledky", items: leftovers.slice(extra, extra + 6) });
+    }
+    return pages;
+  }
+  function renderReportItem(item) {
+    var data = item.data || {};
+    var card = document.createElement("article");
+    card.className = "report-item " + (item.status || "warn");
+    var heading = document.createElement("h3"); heading.textContent = item.name; card.appendChild(heading);
+    var status = document.createElement("p"); status.className = "report-status"; status.textContent = reportStatusLabel(item); card.appendChild(status);
+    var fields = document.createElement("dl"); fields.className = "report-fields";
+    function field(label, value, preformatted) {
+      var dt = document.createElement("dt"); dt.textContent = label; fields.appendChild(dt);
+      var dd = document.createElement("dd");
+      if (preformatted) { var pre = document.createElement("pre"); pre.textContent = value; dd.appendChild(pre); }
+      else dd.textContent = value;
+      fields.appendChild(dd);
+    }
+    var requested = data.requestedConfiguration || data.configuration || (data.mime ? { mime: data.mime } : null);
+    field("Key system", data.keySystem || "—", false);
+    field("Režim", data.mode || "—", false);
+    field("Požadovaná robustness", reportRobustness(data.requestedConfiguration), false);
+    field("Požadovaná konfigurace", requested ? asJson(requested) : "—", !!requested);
+    field("Přijatá konfigurace", data.acceptedConfiguration ? asJson(data.acceptedConfiguration) : "—", !!data.acceptedConfiguration);
+    field("Přesná chyba", data.error ? (data.error.name ? data.error.name + (data.error.message ? ": " + data.error.message : "") : asJson(data.error)) : "—", !!data.error);
+    if (item.detail) field("Poznámka", item.detail, false);
+    card.appendChild(fields);
+    return card;
+  }
+  function renderReport() {
+    if (!reportPages.length) reportPages = makeReportPages();
+    reportPageIndex = Math.max(0, Math.min(reportPageIndex, reportPages.length - 1));
+    var page = reportPages[reportPageIndex];
+    document.getElementById("report-title").textContent = page.title;
+    document.getElementById("report-position").textContent = "Stránka " + (reportPageIndex + 1) + " / " + reportPages.length + " · " + results.length + " výsledků celkem";
+    var counts = { accepted: 0, ok: 0, warn: 0, na: 0, bad: 0 };
+    results.forEach(function (item) {
+      if (item.data && item.data.classification === "configuration-accepted") counts.accepted += 1;
+      else if (item.status === "ok") counts.ok += 1;
+      if (item.status === "warn") counts.warn += 1;
+      if (item.status === "na") counts.na += 1;
+      if (item.status === "bad") counts.bad += 1;
+    });
+    document.getElementById("report-counts").textContent = "";
+    [
+      ["EME konfigurace přijaty", counts.accepted],
+      ["API hlásí podporu", counts.ok],
+      ["Varování", counts.warn],
+      ["Nedostupné / netestováno", counts.na],
+      ["API hlásí nepodporu", counts.bad]
+    ].forEach(function (entry) {
+      var chip = document.createElement("strong"); chip.textContent = entry[0] + ": " + entry[1];
+      document.getElementById("report-counts").appendChild(chip);
+    });
+    var content = document.getElementById("report-content"); content.textContent = "";
+    if (page.summary) {
+      var summary = document.createElement("p"); summary.className = "report-empty";
+      summary.textContent = "Report obsahuje " + results.length + " výsledků. Každá další stránka zobrazuje nejvýše 6 výsledků. Hodnoty pocházejí z dokončené Etapy A; diagnostika se při procházení reportu neopakuje.";
+      content.appendChild(summary);
+    } else if (page.empty) {
+      var empty = document.createElement("p"); empty.className = "report-empty";
+      empty.textContent = "Pro tuto oblast nejsou v aktuálním běhu žádné samostatné výsledky.";
+      content.appendChild(empty);
+    } else {
+      var list = document.createElement("div"); list.className = "report-list";
+      page.items.forEach(function (item) { list.appendChild(renderReportItem(item)); });
+      content.appendChild(list);
+    }
+    document.getElementById("report-prev").disabled = reportPageIndex === 0;
+    document.getElementById("report-next").disabled = reportPageIndex === reportPages.length - 1;
+  }
+  function showReport() {
+    if (!results.length || !runFinishedAt) return;
+    reportPages = makeReportPages();
+    reportPageIndex = 0;
+    document.getElementById("results").hidden = true;
+    document.getElementById("full-log").hidden = true;
+    document.getElementById("report-mode").hidden = false;
+    document.getElementById("show-report").textContent = "Zpět k výsledkům";
+    renderReport();
+    document.getElementById("report-prev").focus();
+  }
+  function hideReport() {
+    document.getElementById("report-mode").hidden = true;
+    document.getElementById("results").hidden = false;
+    document.getElementById("show-report").textContent = "Zobrazit report";
+    document.getElementById("run-all").focus();
+  }
   function exportObject() {
     return {
       app: { name: "VIDAA DRM & Player Lab", version: APP_VERSION },
@@ -318,6 +455,12 @@
   }
   async function runAll() {
     results = [];
+    reportPages = [];
+    reportPageIndex = 0;
+    document.getElementById("report-mode").hidden = true;
+    document.getElementById("results").hidden = false;
+    document.getElementById("show-report").hidden = true;
+    document.getElementById("show-report").disabled = true;
     runStartedAt = now();
     runFinishedAt = null;
     var button = document.getElementById("run-all");
@@ -344,6 +487,8 @@
       progress.value = progressTotal;
       progress.hidden = true;
       render();
+      document.getElementById("show-report").hidden = results.length === 0;
+      document.getElementById("show-report").disabled = results.length === 0;
       document.getElementById("run-status").textContent = "Etapa A dokončena: " + results.length + " výsledků. Přehrávání nebylo spuštěno.";
     }
   }
@@ -361,6 +506,17 @@
     panel.hidden = !shown;
     this.setAttribute("aria-expanded", String(shown));
     this.textContent = shown ? "Skrýt kompletní protokol" : "Zobrazit kompletní protokol";
+  });
+  document.getElementById("show-report").addEventListener("click", function () {
+    if (document.getElementById("report-mode").hidden) showReport();
+    else hideReport();
+  });
+  document.getElementById("hide-report").addEventListener("click", hideReport);
+  document.getElementById("report-prev").addEventListener("click", function () {
+    if (reportPageIndex > 0) { reportPageIndex -= 1; renderReport(); }
+  });
+  document.getElementById("report-next").addEventListener("click", function () {
+    if (reportPageIndex < reportPages.length - 1) { reportPageIndex += 1; renderReport(); }
   });
   render();
 }());

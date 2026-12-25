@@ -1,5 +1,5 @@
 {
-  "app": { "name": "VIDAA DRM & Player Lab", "version": "0.2.0" },
+  "app": { "name": "VIDAA DRM & Player Lab", "version": "0.3.0" },
   "schema": "vidaa-player-lab-stage-a/2",
   "testedAt": { "started": null, "finished": null },
   "environment": {

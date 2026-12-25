@@ -1,6 +1,6 @@
 # VIDAA DRM & Player Lab
 
-Statická read-only aplikace pro Etapu A, verze `0.2.0`. Neobsahuje backend, streamy, licence ani externí závislosti.
+Statická read-only aplikace pro Etapu A, verze `0.3.0`. Neobsahuje backend, streamy, licence ani externí závislosti.
 
 ## Diagnostika
 
@@ -19,7 +19,9 @@ Každý EME výsledek uchová požadovanou konfiguraci, přijatou konfiguraci (p
 
 ## Ovládání a export
 
-Všechny ovládací prvky jsou dostupné z klávesnice/dálkového ovladače. Během běhu se zobrazuje stav a počet dokončených testů. Opakované spuštění začne s čistými výsledky. Export JSON obsahuje verzi aplikace, čas, prostředí a výsledky. JSON se vytváří a stahuje lokálně.
+Všechny ovládací prvky jsou dostupné z klávesnice/dálkového ovladače. Během běhu se zobrazuje stav a počet dokončených testů. Opakované spuštění začne s čistými výsledky. Po dokončení lze otevřít Report Mode: souhrnná stránka a přehledné stránky po nejvýše šesti výsledcích. Report čte pouze výsledky aktuálního běhu v paměti. Zobrazuje prostředí, MSE/HTML5 video, HLS, Widevine, PlayReady a MediaCapabilities včetně požadované a přijaté konfigurace a přesných chyb. JSON export a kompletní protokol zůstávají dostupné.
+
+Export JSON obsahuje verzi aplikace, čas, prostředí a výsledky. JSON se vytváří a stahuje lokálně. Report ani export nic neodesílá na server.
 
 ## Spuštění
 
