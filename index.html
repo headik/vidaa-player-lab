@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="cs">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <title>VIDAA DRM &amp; Player Lab</title>
+  <link rel="stylesheet" href="lab.css">
+</head>
+<body>
+  <main class="shell">
+    <header>
+      <p class="eyebrow">READ-ONLY DIAGNOSTIKA · ETAPA A</p>
+      <h1>VIDAA DRM &amp; Player Lab</h1>
+      <p class="intro">Zjišťuje rozhraní prohlížeče, kodeky a přijetí EME konfigurací. Neotevírá média, nežádá licenci a nic neodesílá.</p>
+    </header>
+
+    <section class="toolbar" aria-label="Ovládání diagnostiky">
+      <button id="run-all" class="primary">Spustit všechny testy</button>
+      <button id="run-playback" disabled title="Přehrávací testy jsou oddělenou Etapou B.">Spustit přehrávací testy · Etapa B</button>
+      <button id="export-json">Exportovat JSON</button>
+      <button id="toggle-log" aria-expanded="false">Zobrazit kompletní protokol</button>
+    </section>
+
+    <p id="run-status" class="run-status" aria-live="polite">Testy ještě nebyly spuštěny.</p>
+    <progress id="run-progress" class="run-progress" max="1" value="0" aria-label="Průběh diagnostiky" hidden></progress>
+    <section id="results" aria-label="Výsledky testů"></section>
+    <section id="full-log" class="log-panel" hidden>
+      <h2>Kompletní protokol</h2>
+      <pre id="log-output">Zatím bez výsledků.</pre>
+    </section>
+    <footer>Výsledky zůstávají v této stránce. Export JSON se stáhne do zařízení; žádná analytika ani síťový backend nejsou použity.</footer>
+  </main>
+  <script src="lab.js"></script>
+</body>
+</html>

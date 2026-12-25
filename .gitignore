@@ -1,0 +1,17 @@
+# Local/editor files
+.DS_Store
+Thumbs.db
+*.swp
+*.log
+
+# Credentials and local environment overrides
+.env
+.env.*
+!.env.example
+.dev.vars*
+
+# Cloudflare/local tooling caches
+.wrangler/
+node_modules/
+dist/
+build/

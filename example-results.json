@@ -1,0 +1,22 @@
+{
+  "app": { "name": "VIDAA DRM & Player Lab", "version": "0.2.0" },
+  "schema": "vidaa-player-lab-stage-a/2",
+  "testedAt": { "started": null, "finished": null },
+  "environment": {
+    "userAgent": null,
+    "platform": null,
+    "vendor": null,
+    "protocol": null,
+    "origin": null,
+    "isSecureContext": null,
+    "promise": null,
+    "fetch": null,
+    "mediaSource": null,
+    "mediaKeys": null,
+    "requestMediaKeySystemAccess": null,
+    "mediaCapabilities": null,
+    "mediaCapabilitiesDecodingInfo": null,
+    "htmlVideoElement": null
+  },
+  "results": []
+}
