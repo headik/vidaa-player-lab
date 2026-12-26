@@ -78,6 +78,13 @@
   function isLicenseDownloadEvent(event, licenseType) {
     return !!event && (event.requestType === licenseType || (event.request && event.request.type === licenseType));
   }
+  function readSelectedKeySystem(playerInstance) {
+    if (!playerInstance || typeof playerInstance.keySystem !== "function") return { available: false, value: "" };
+    try {
+      var value = playerInstance.keySystem();
+      return { available: true, value: typeof value === "string" ? value : "" };
+    } catch (ignore) { return { available: false, value: "" }; }
+  }
   function appendEvent(label, detail) {
     var line = "[" + timestamp() + "] " + label + (detail ? " · " + detail : "");
     eventLog.textContent = eventLog.textContent === "Zatím bez událostí." ? line : eventLog.textContent + "\n" + line;
@@ -175,12 +182,16 @@
         }
       } else if (activeRun.licenseHttpStatus !== null && activeRun.licenseHttpStatus >= 400) {
         setStep("license-accepted", "Přijetí licence Widevine CDM", "warn", "CDM nebylo předáno úspěšné tělo licence; HTTP odpověď selhala.", true);
-      } else if (!activeRun.licenseResponsePassedToCdm) {
+      } else if (!activeRun.licenseResponsePassedShakaFilter) {
         setStep("license-response", "HTTP odpověď licenčního serveru", "warn", "Hlavičky dorazily, ale response filter nepotvrdil úspěšnou odpověď pro Shaka.", true);
         setStep("license-accepted", "Přijetí licence Widevine CDM", "warn", "CDM přijetí nebylo potvrzeno.", true);
       } else if (!activeRun.licenseAccepted) {
-        setStep("license-response", "HTTP odpověď licenčního serveru", "ok", "Odpověď byla přijata; obsah licence se nezaznamenává.", true);
-        setStep("license-accepted", "Přijetí licence Widevine CDM", "bad", "CDM licenci odmítlo nebo nepotvrdilo. " + message, true);
+        setStep("license-response", "HTTP odpověď licenčního serveru", "ok", "Odpověď prošla Shaka response filterem; obsah licence se nezaznamenává.", true);
+        if (error && error.code === 6008) {
+          setStep("license-accepted", "Přijetí licence Widevine CDM", "bad", "Shaka 6008 LICENSE_RESPONSE_REJECTED: CDM odmítlo odpověď licence. " + message, true);
+        } else {
+          setStep("license-accepted", "Přijetí licence Widevine CDM", "warn", "CDM přijetí nebylo potvrzeno. Nebyla zachycena chyba Shaka 6008; selhala jiná fáze diagnostiky. " + message, true);
+        }
       }
     }
     appendEvent("fatální chyba · " + activeRun.failurePhase, message);
@@ -286,8 +297,8 @@
         activeRun.phase = "Příprava license requestu v Shaka NetworkingEngine";
         var method = safeText(request && request.method || "unknown");
         var target = request && request.uris && request.uris.length ? safeUrl(request.uris[0]) : "URL unavailable";
-        var keySystem = instance.getKeySystem();
-        setStep("widevine-system", "Nalezení Widevine key system", keySystem === "com.widevine.alpha" ? "ok" : "warn", keySystem || "Shaka zatím nevrátil aktivní key system.");
+        var selected = readSelectedKeySystem(instance);
+        setStep("widevine-system", "Nalezení Widevine key system", selected.available && selected.value === "com.widevine.alpha" ? "ok" : "warn", selected.available && selected.value ? selected.value : "Veřejná metoda keySystem() není dostupná nebo zatím nevrátila hodnotu; výsledek je neprůkazný.");
         setStep("license-challenge", "Příprava a předání license requestu", "warn", "Request filter byl vyvolán; odeslání přes síť zatím není potvrzeno. čas=" + activeRun.licenseRequestAt + "; metoda=" + method + "; cíl=" + target + "; challenge bytes=" + bytesLength(request && request.body) + "; payload se neukládá.");
         setStep("license-response", "HTTP odpověď licenčního serveru", "running", "Shaka připravil request; čeká se na síťovou událost.");
         appendEvent("license request filter", "time=" + activeRun.licenseRequestAt + "; method=" + method + "; target=" + target + "; challenge bytes=" + bytesLength(request && request.body) + "; payload nezaznamenán");
@@ -299,7 +310,7 @@
       if (!isCurrent(token) || type !== licenseType) return;
       try {
         activeRun.licenseHttpResponseObserved = true;
-        activeRun.licenseResponsePassedToCdm = true;
+        activeRun.licenseResponsePassedShakaFilter = true;
         activeRun.licenseResponseAt = timestamp();
         activeRun.licenseHttpStatus = typeof response.status === "number" ? response.status : null;
         activeRun.phase = "Přijetí licence CDM";
@@ -439,7 +450,7 @@
   async function startWidevineTest() {
     if (running || !clearPlaybackObserved) return;
     var token = ++runId;
-    activeRun = { token: token, kind: "drm", phase: "Načtení Widevine manifestu a výběr key systemu", fatal: false, cancelled: false, licenseRequestPrepared: false, licenseHttpResponseObserved: false, licenseResponsePassedToCdm: false, licenseTransportFailure: false, licenseHttpStatus: null, licenseAccepted: false };
+    activeRun = { token: token, kind: "drm", phase: "Načtení Widevine manifestu a výběr key systemu", fatal: false, cancelled: false, licenseRequestPrepared: false, licenseHttpResponseObserved: false, licenseResponsePassedShakaFilter: false, licenseTransportFailure: false, licenseHttpStatus: null, licenseAccepted: false };
     running = true;
     stage = "drm";
     drmButton.disabled = true;
@@ -459,12 +470,11 @@
       activeRun.phase = "Načtení Widevine manifestu";
       await instance.load(DRM_MANIFEST);
       if (!isCurrent(token)) return;
-      var keySystem = instance.getKeySystem();
-      if (keySystem === "com.widevine.alpha") {
-        setStep("widevine-system", "Nalezení Widevine key system", "ok", keySystem);
-      } else {
-        throw new Error("Očekávaný Widevine key system nebyl vybrán. Zjištěno: " + (keySystem || "žádný key system"));
-      }
+      var selectedKeySystem = readSelectedKeySystem(instance);
+      var keySystemDetail = selectedKeySystem.available && selectedKeySystem.value
+        ? selectedKeySystem.value
+        : "Veřejná metoda keySystem() není dostupná nebo zatím nevrátila hodnotu; výsledek je neprůkazný.";
+      setStep("widevine-system", "Nalezení Widevine key system", selectedKeySystem.available && selectedKeySystem.value === "com.widevine.alpha" ? "ok" : "warn", keySystemDetail);
       activeRun.phase = "Čekání na potvrzení licence CDM";
       setStep("drm-manifest", "Načtení a parsování Widevine DASH manifestu", "ok", DRM_MANIFEST);
       var mediaSourceActive = /^blob:/i.test(video.currentSrc || video.src || "");
@@ -478,7 +488,8 @@
           setStep("license-challenge", "Odeslání license challenge", "warn", "Challenge nebyl předán NetworkingEngine; chyba nastala při manifestu nebo výběru key systemu.");
           setStep("license-response", "HTTP odpověď licenčního serveru", "warn", "Požadavek na licenci nebyl zahájen.");
         }
-        if (!instanceKeySystem()) setStep("widevine-system", "Nalezení Widevine key system", "bad", "Shaka key system nevybral.");
+        var selected = readSelectedKeySystem(player);
+        if (!selected.available || !selected.value) setStep("widevine-system", "Nalezení Widevine key system", "warn", "Výběr key systemu se nepodařilo spolehlivě zjistit; toto není samo o sobě chyba Widevine.");
         fatalFailure(token, activeRun.phase, error);
       }
     } finally {
@@ -488,7 +499,6 @@
       }
     }
   }
-  function instanceKeySystem() { return player && player.getKeySystem ? player.getKeySystem() : ""; }
   async function togglePlayback() {
     if (!player || !activeRun || activeRun.fatal || (activeRun.kind === "drm" && !activeRun.licenseAccepted)) return;
     if (video.paused) {

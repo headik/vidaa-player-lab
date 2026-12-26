@@ -1,6 +1,6 @@
 # VIDAA DRM & Player Lab
 
-Statická diagnostická aplikace. Etapa A zůstává beze změny. Etapa B je samostatný modul `stage-b.js`; spustí se až kliknutím na tlačítko přehrávacích testů. Diagnostické opravy Stage B jsou ve větvi `stage-b-v0.4.2`.
+Statická diagnostická aplikace. Etapa A zůstává beze změny. Etapa B je samostatný modul `stage-b.js`; spustí se až kliknutím na tlačítko přehrávacích testů. Diagnostické opravy Stage B jsou ve větvi `stage-b-v0.4.3`.
 
 ## Etapa A · diagnostika
 
@@ -23,7 +23,8 @@ Report rozlišuje:
 
 - přípravu license requestu v Shaka NetworkingEngine;
 - síťovou/HTTP odpověď, pokud ji Shaka zpřístupní, včetně statusu a `Content-Type`;
-- potvrzení licence událostí `drmsessionupdate`.
+- výběr key systemu přes veřejnou metodu `shaka.Player.keySystem()`;
+- potvrzení licence událostí `drmsessionupdate`; samotná HTTP odpověď není důkazem přijetí CDM.
 
 Tlačítko Přehrát zůstává u DRM videa vypnuté až do potvrzení CDM. Pokud test selže, zobrazí se fáze a přesná chyba. Fatální chyba se nepřepíše pozdějšími událostmi. Požadavky mají jeden pokus a timeout 20 sekund; aplikace je automaticky neopakuje.
 

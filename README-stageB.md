@@ -1,4 +1,4 @@
-# Etapa B · diagnostika Widevine (0.4.2)
+# Etapa B · diagnostika Widevine (0.4.3)
 
 Etapa B je samostatný modul `stage-b.js`. Nenačítá Shaka ani média automaticky; práce začne až po kliknutí na tlačítko **Spustit přehrávací testy · Etapa B**.
 
@@ -16,6 +16,8 @@ UI odděluje přípravu requestu v Shaka filteru, dostupné HTTP události a př
 
 Download události se filtrují podle `event.requestType`, jak Shaka událost dokumentuje. Samotný `event.request` je objekt požadavku a nemá být považován za nositele typu události. Diagnostické request/response filtry mají ochranný `try/catch`, aby chyba zobrazování metadat nezrušila licenční přenos.
 
+Vybraný EME key system se čte pouze přes veřejnou metodu `shaka.Player.keySystem()`. Pokud není dostupná nebo vrátí prázdný řetězec, UI ji označí jako neprůkaznou; nepoužívá interní `getKeySystem()` ani z nedostupného getteru nevyvozuje chybu Widevine. CDM je označeno jako úspěšné pouze po `drmsessionupdate`. Stav HTTP odpovědi sám o sobě přijetí licence nepotvrzuje; za odmítnutí CDM se označí jen skutečná chyba Shaka 6008 `LICENSE_RESPONSE_REJECTED`.
+
 Síťová chyba bez statusu se označí jako neprůhledná; aplikace netvrdí, že jde o CORS, DNS nebo TLS, pokud to browser/Shaka spolehlivě neposkytne. Chyba Shaka 6007 s vnořeným 1006 se označí jako chyba request filteru, ale nelze určit, který filter ji vyhodil. Pro Shaka 1002/1003 se zachová bezpečně dostupná příčina nebo timeout. HTTP odpověď a CDM přijetí jsou samostatné stavy.
 
 Fatální chyba uloží fázi selhání a zablokuje pozdější přepis chybového stavu; následně pozastaví video a zničí Shaka přehrávač. Stop během načítání zneplatní staré události a uklidí přehrávač. Challenge, session ID, initData, odpověď licence, cookies a autorizační hlavičky se neukládají ani nevypisují. Zaznamená se pouze délka payloadu a bezpečný allowlist metadat. Žádné diagnostické výsledky se neodesílají.
@@ -32,4 +34,4 @@ Oficiální Shaka dokumentace uvádí veřejný Sintel Widevine manifest s `no_a
 
 Používají se veřejné testovací zdroje, žádný Vodafone endpoint ani účet. Aplikace neobchází DRM, nezískává ani neukládá klíče a nemění systém televizoru. Cloudflare Pages nejsou nasazeny a změny nejsou commitnuty do `main`.
 
-Lokální simulace (bez sítě a bez skutečného DRM) spustíš příkazem `node --test tests/stage-b.test.js`. Pokrývá HTTP 200/403/500, síťovou chybu, timeout, odmítnutí CDM, chybu před license requestem / při výběru systému, chybu 6007/1006, Stop během požadavku a opožděné události starého běhu.
+Lokální simulace (bez sítě a bez skutečného DRM) spustíš příkazem `node --test tests/stage-b.test.js`. Pokrývá HTTP 200/403/500, síťovou chybu, timeout, odmítnutí CDM, chybějící veřejnou metodu pro key system, diagnostickou TypeError po HTTP odpovědi, chybu před license requestem / při výběru systému, chybu 6007/1006, Stop během požadavku a opožděné události starého běhu.

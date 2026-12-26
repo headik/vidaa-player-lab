@@ -29,7 +29,8 @@ function setup(scenario) {
     static version = 'v4.16.61';
     static isBrowserSupported() { return true; }
     constructor() {
-      this.handlers = {}; this.requestFilters = []; this.responseFilters = []; this.destroyed = false; this.keySystem = '';
+      this.handlers = {}; this.requestFilters = []; this.responseFilters = []; this.destroyed = false; this._keySystem = '';
+      if (scenario.missingPublicKeySystem) this.keySystem = undefined;
       this.engine = { registerRequestFilter: (fn) => this.requestFilters.push(fn), registerResponseFilter: (fn) => this.responseFilters.push(fn) };
       players.push(this);
     }
@@ -38,13 +39,13 @@ function setup(scenario) {
     attach() { return Promise.resolve(); }
     configure() {}
     getNetworkingEngine() { return this.engine; }
-    getKeySystem() { return this.keySystem; }
+    keySystem() { return this._keySystem; }
     destroy() { this.destroyed = true; return Promise.resolve(); }
     async load(url) {
-      if (url.includes('angel-one')) { this.keySystem = ''; return; }
+      if (url.includes('angel-one')) { this._keySystem = ''; return; }
       if (scenario.beforeManifest) throw makeError(1001, [], 'manifest failure');
-      if (scenario.beforeKeySystem) { this.keySystem = ''; throw makeError(6007, [], 'key system selection failure'); }
-      this.keySystem = 'com.widevine.alpha';
+      if (scenario.beforeKeySystem) { this._keySystem = ''; throw makeError(6007, [], 'key system selection failure'); }
+      this._keySystem = 'com.widevine.alpha';
       const request = { method: 'POST', uris: [LICENSE + '?secret=hidden'], body: new Uint8Array([1, 2, 3]) };
       try { for (const filter of this.requestFilters) await filter(2, request); }
       catch (cause) { throw makeError(6007, [makeError(1006, [cause], 'request filter failed'), { sessionId: 'secret-session', initData: new Uint8Array([9]) }], 'license request failed'); }
@@ -66,6 +67,7 @@ function setup(scenario) {
       this.emit('downloadcompleted', { request, requestType: 2, response });
       for (const filter of this.responseFilters) await filter(2, response);
       if (scenario.cdmReject) throw makeError(6008, [], 'CDM rejected license response');
+      if (scenario.postResponseTypeError) throw new TypeError('mock diagnostic TypeError after HTTP response');
       this.emit('drmsessionupdate');
     }
   }
@@ -120,7 +122,7 @@ test('timeout without response is distinguished from HTTP failure', async () => 
 test('HTTP response followed by CDM rejection remains two separate stages', async () => {
   const app = await launchDrm({ cdmReject: true });
   assert.match(steps(app), /HTTP odpověď licenčního serveru — ověřeno/);
-  assert.match(steps(app), /Přijetí licence Widevine CDM — chyba/);
+  assert.match(steps(app), /Přijetí licence Widevine CDM — chyba.*6008 LICENSE_RESPONSE_REJECTED/);
   assert.equal(app.elements['stage-b-play'].disabled, true);
 });
 
@@ -133,7 +135,24 @@ test('failure before license request does not report a challenge failure', async
 test('key-system selection failure is not misreported as a license request failure', async () => {
   const app = await launchDrm({ beforeKeySystem: true });
   assert.match(steps(app), /Request filter nebyl vyvolán/);
-  assert.match(steps(app), /Shaka key system nevybral/);
+  assert.match(steps(app), /Výběr key systemu se nepodařilo spolehlivě zjistit/);
+});
+
+test('public Player without getKeySystem does not throw; missing keySystem is indeterminate', async () => {
+  const app = await launchDrm({ missingPublicKeySystem: true });
+  assert.equal(typeof app.players.at(-1).getKeySystem, 'undefined');
+  assert.equal(typeof app.players.at(-1).keySystem, 'undefined');
+  assert.match(steps(app), /Nalezení Widevine key system — neprůkazné/);
+  assert.match(steps(app), /Přijetí licence Widevine CDM — ověřeno/);
+  assert.doesNotMatch(steps(app), /Fatální chyba/);
+});
+
+test('a TypeError after HTTP response is not mislabeled as Shaka 6008', async () => {
+  const app = await launchDrm({ postResponseTypeError: true });
+  assert.match(steps(app), /HTTP odpověď licenčního serveru — ověřeno/);
+  assert.match(steps(app), /Přijetí licence Widevine CDM — neprůkazné/);
+  assert.match(steps(app), /mock diagnostic TypeError/);
+  assert.doesNotMatch(steps(app), /6008 LICENSE_RESPONSE_REJECTED/);
 });
 
 test('Shaka 6007/1006 exposes safe nested cause without session metadata', async () => {
