@@ -42,6 +42,10 @@
   function stateLabel(state) {
     return ({ running: "probíhá", ok: "ověřeno", warn: "neprůkazné", bad: "chyba" })[state] || state;
   }
+  function normalizeShakaVersion(value) {
+    if (typeof value !== "string" || value.length === 0) return null;
+    return value.replace(/^[vV]/, "");
+  }
   function setStep(id, label, state, detail, force) {
     if (!force && activeRun && activeRun.fatal) return;
     var item = stepElements[id];
@@ -300,9 +304,14 @@
     try {
       var shaka = await loadShaka();
       if (!isCurrent(token)) return;
-      var actualVersion = shaka.Player.version || "verze neuvedena";
-      setStep("shaka", "Načtení Shaka Player " + SHAKA_VERSION, actualVersion === SHAKA_VERSION ? "ok" : "bad", "Načtená verze: " + actualVersion);
-      if (actualVersion !== SHAKA_VERSION) throw new Error("Verze Shaka Player neodpovídá připnuté verzi " + SHAKA_VERSION + ".");
+      var actualVersion = shaka.Player.version;
+      var actualVersionDisplay = typeof actualVersion === "string" && actualVersion.length > 0 ? actualVersion : "verze neuvedena";
+      var normalizedActualVersion = normalizeShakaVersion(actualVersion);
+      var normalizedExpectedVersion = normalizeShakaVersion(SHAKA_VERSION);
+      var versionMatches = normalizedActualVersion !== null && normalizedActualVersion === normalizedExpectedVersion;
+      var versionDetail = "Načtená verze: " + actualVersionDisplay + "; očekávaná verze: " + SHAKA_VERSION + ".";
+      setStep("shaka", "Načtení Shaka Player " + SHAKA_VERSION, versionMatches ? "ok" : "bad", versionDetail);
+      if (!versionMatches) throw new Error("Verze Shaka Player se neshoduje. " + versionDetail);
       activeRun.phase = "Kontrola podpory browseru";
       shaka.polyfill.installAll();
       var supported = shaka.Player.isBrowserSupported();
