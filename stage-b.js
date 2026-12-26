@@ -27,12 +27,56 @@
   var stepList = document.getElementById("stage-b-steps");
 
   function timestamp() { return new Date().toISOString(); }
+  function elapsedMs(startedAt) { return typeof startedAt === "number" ? Math.max(0, Date.now() - startedAt) : null; }
   function setStatus(message) { status.textContent = message; }
   function bytesLength(data) {
     if (!data) return 0;
     if (typeof data.byteLength === "number") return data.byteLength;
     if (typeof data.length === "number") return data.length;
     return 0;
+  }
+  function safeUrl(value) {
+    try {
+      var url = new URL(String(value));
+      return url.hostname + url.pathname;
+    } catch (ignore) { return "URL unavailable"; }
+  }
+  function safeText(value) {
+    return String(value || "")
+      .replace(/https?:\/\/[^\s"']+/gi, function (match) { return safeUrl(match); })
+      .replace(/((?:token|authorization|cookie|session|initdata|challenge|license)[^=:\s]*\s*[:=]\s*)[^,;\s]+/gi, "$1[redacted]")
+      .slice(0, 500);
+  }
+  function safeError(error, depth) {
+    if (!error) return { name: "UnknownError", message: "No error detail" };
+    depth = depth || 0;
+    var out = {};
+    if (typeof error.name === "string") out.name = safeText(error.name);
+    if (typeof error.message === "string") out.message = safeText(error.message);
+    ["code", "category", "severity"].forEach(function (key) {
+      if (typeof error[key] === "number" || typeof error[key] === "string") out[key] = error[key];
+    });
+    var data = error.data;
+    if (Array.isArray(data) && depth < 2) {
+      if (Number(error.code) === 1006 || Number(error.code) === 1007) {
+        var cause = data[0];
+        if (cause && typeof cause === "object") out.cause = safeError(cause, depth + 1);
+        else if (typeof cause === "string") out.cause = { message: safeText(cause) };
+      } else if (Number(error.code) === 6007) {
+        var networkError = data[0];
+        if (networkError && typeof networkError === "object") out.networkError = safeError(networkError, depth + 1);
+      } else if (Number(error.code) === 1001) {
+        if (typeof data[1] === "number") out.httpStatus = data[1];
+        if (typeof data[4] === "number" || typeof data[4] === "string") out.requestType = data[4];
+      } else if (Number(error.code) === 1002 || Number(error.code) === 1003) {
+        if (typeof data[2] === "number" || typeof data[2] === "string") out.requestType = data[2];
+        if (Number(error.code) === 1002 && data[1] && typeof data[1] === "object") out.cause = safeError(data[1], depth + 1);
+      }
+    }
+    return out;
+  }
+  function isLicenseDownloadEvent(event, licenseType) {
+    return !!event && (event.requestType === licenseType || (event.request && event.request.type === licenseType));
   }
   function appendEvent(label, detail) {
     var line = "[" + timestamp() + "] " + label + (detail ? " · " + detail : "");
@@ -74,21 +118,8 @@
     video.load();
   }
   function errorText(error) {
-    if (!error) return "Neznámá chyba.";
-    var parts = [];
-    if (error.name) parts.push(String(error.name));
-    if (error.code !== undefined) parts.push("code=" + String(error.code));
-    if (error.category !== undefined) parts.push("category=" + String(error.category));
-    if (error.severity !== undefined) parts.push("severity=" + String(error.severity));
-    if (error.message) parts.push(String(error.message));
-    if (error.data && error.data.length) {
-      var safeData = Array.prototype.map.call(error.data, function (value) {
-        return value instanceof ArrayBuffer || (window.ArrayBuffer && window.ArrayBuffer.isView(value))
-          ? "[binární payload vynechán]" : value;
-      });
-      parts.push("data=" + JSON.stringify(safeData));
-    }
-    return parts.join(" · ") || String(error);
+    try { return JSON.stringify(safeError(error)); }
+    catch (ignore) { return "{\"name\":\"UnknownError\",\"message\":\"Error could not be safely summarized\"}"; }
   }
   function loadShaka() {
     if (window.shaka && window.shaka.Player) return Promise.resolve(window.shaka);
@@ -117,18 +148,36 @@
   function fatalFailure(token, phaseAtFailure, error) {
     if (!activeRun || token !== runId || activeRun.token !== token || activeRun.cancelled || activeRun.fatal) return;
     activeRun.fatal = true;
-    activeRun.failurePhase = phaseAtFailure || activeRun.phase;
+    var nestedError = error && error.code === 6007 && error.data && error.data[0];
+    activeRun.failurePhase = nestedError && nestedError.code === 1006
+      ? "Shaka request filter (error 1006; konkrétní filter nelze z této události určit)"
+      : (nestedError && nestedError.code === 1003
+        ? "Síťový timeout licence (Shaka error 1003)"
+        : (nestedError && nestedError.code === 1002
+          ? "Síťový požadavek licence (Shaka error 1002)"
+          : (phaseAtFailure || activeRun.phase)));
     var message = errorText(error);
     setStep(activeRun.kind + "-fatal", "Fatální chyba · fáze: " + activeRun.failurePhase, "bad", message, true);
     if (activeRun.kind === "drm") {
-      if (!activeRun.licenseRequestStarted) {
-        setStep("license-challenge", "Odeslání license challenge", "warn", "Požadavek nebyl předán Shaka NetworkingEngine; chyba nastala dříve.", true);
+      if (!activeRun.licenseRequestPrepared) {
+        setStep("license-challenge", "Příprava a předání license requestu", "warn", "Request filter nebyl vyvolán; chyba nastala před přípravou license requestu.", true);
         setStep("license-response", "HTTP odpověď licenčního serveru", "warn", "Na licenční server nebyl potvrzen odchozí požadavek.", true);
-      } else if (!activeRun.licenseResponseReceived) {
-        setStep("license-challenge", "Odeslání license challenge", "warn", "Požadavek byl předán Shaka NetworkingEngine, ale úspěšná odpověď nebyla potvrzena.", true);
+      } else if (activeRun.licenseTransportFailure) {
+        setStep("license-challenge", "Příprava a předání license requestu", "warn", "Request filter skončil; z událostí nelze dokázat, zda požadavek opustil prohlížeč.", true);
+      } else if (!activeRun.licenseHttpResponseObserved) {
+        var nestedCode = error && error.code === 6007 && error.data && error.data[0] && error.data[0].code;
+        var challengeDetail = nestedCode === 1006
+          ? "Shaka request filter selhal (REQUEST_FILTER_ERROR); nelze tvrdit, že request opustil aplikaci. "
+          : "Request filter skončil, ale HTTP odpověď nebyla potvrzena; skutečné opuštění prohlížeče není prokázáno. ";
+        setStep("license-challenge", "Příprava a předání license requestu", "warn", challengeDetail, true);
         if (!stepElements["license-response"] || stepElements["license-response"].className !== "bad") {
-          setStep("license-response", "HTTP odpověď licenčního serveru", "bad", "Server nevrátil úspěšnou odpověď do ukončení požadavku. " + message, true);
+          setStep("license-response", "HTTP odpověď licenčního serveru", "warn", "Shaka nedostal potvrzenou HTTP odpověď; příčina může být před nebo během přenosu. " + message, true);
         }
+      } else if (activeRun.licenseHttpStatus !== null && activeRun.licenseHttpStatus >= 400) {
+        setStep("license-accepted", "Přijetí licence Widevine CDM", "warn", "CDM nebylo předáno úspěšné tělo licence; HTTP odpověď selhala.", true);
+      } else if (!activeRun.licenseResponsePassedToCdm) {
+        setStep("license-response", "HTTP odpověď licenčního serveru", "warn", "Hlavičky dorazily, ale response filter nepotvrdil úspěšnou odpověď pro Shaka.", true);
+        setStep("license-accepted", "Přijetí licence Widevine CDM", "warn", "CDM přijetí nebylo potvrzeno.", true);
       } else if (!activeRun.licenseAccepted) {
         setStep("license-response", "HTTP odpověď licenčního serveru", "ok", "Odpověď byla přijata; obsah licence se nezaznamenává.", true);
         setStep("license-accepted", "Přijetí licence Widevine CDM", "bad", "CDM licenci odmítlo nebo nepotvrdilo. " + message, true);
@@ -140,6 +189,14 @@
     drmButton.disabled = true;
     running = false;
     startButton.disabled = false;
+    video.pause();
+    var failedPlayer = player;
+    player = null;
+    if (failedPlayer) {
+      Promise.resolve().then(function () { return failedPlayer.destroy(); }).catch(function (cleanupError) {
+        appendEvent("cleanup after fatal error", errorText(cleanupError));
+      });
+    }
   }
   function configurePlayerEvents(instance, token, kind) {
     ["loading", "loaded", "buffering"].forEach(function (eventName) {
@@ -160,7 +217,7 @@
     instance.addEventListener("manifestparsed", function () {
       if (!isCurrent(token)) return;
       setStep(kind + "-manifest", "Načtení a parsování manifestu", "ok", kind === "clear" ? CLEAR_MANIFEST : DRM_MANIFEST);
-      if (kind === "drm" && !activeRun.licenseRequestStarted) activeRun.phase = "Výběr Widevine key systemu";
+      if (kind === "drm" && !activeRun.licenseRequestPrepared) activeRun.phase = "Výběr Widevine key systemu";
       appendEvent("manifestparsed", kind);
     });
     instance.addEventListener("drmsessionupdate", function () {
@@ -172,27 +229,48 @@
       playButton.disabled = false;
       setStatus("Widevine licence byla přijata CDM. Stiskni Přehrát a ověř obraz.");
     });
+    instance.addEventListener("downloadheadersreceived", function (event) {
+      if (!isCurrent(token) || !isLicenseDownloadEvent(event, window.shaka.net.NetworkingEngine.RequestType.LICENSE)) return;
+      activeRun.licenseHeadersReceived = true;
+      activeRun.licenseHttpResponseObserved = true;
+      activeRun.licenseHeadersAt = timestamp();
+      var headers = event.headers || {};
+      var contentType = "not exposed";
+      Object.keys(headers).some(function (key) {
+        if (key.toLowerCase() === "content-type") { contentType = safeText(headers[key]); return true; }
+        return false;
+      });
+      appendEvent("license response headers", "time=" + activeRun.licenseHeadersAt + "; elapsed-ms=" + elapsedMs(activeRun.licenseRequestStartedMs) + "; content-type=" + contentType + "; HTTP status not exposed by this Shaka event");
+    });
+    instance.addEventListener("downloadcompleted", function (event) {
+      if (!isCurrent(token) || !isLicenseDownloadEvent(event, window.shaka.net.NetworkingEngine.RequestType.LICENSE)) return;
+      var response = event.response || {};
+      activeRun.licenseTransferCompleted = true;
+      activeRun.licenseHttpResponseObserved = true;
+      activeRun.licenseHttpStatus = typeof response.status === "number" ? response.status : null;
+      var contentType = "not exposed";
+      var headers = response.headers || {};
+      Object.keys(headers).some(function (key) {
+        if (key.toLowerCase() === "content-type") { contentType = safeText(headers[key]); return true; }
+        return false;
+      });
+      appendEvent("license HTTP transfer completed", "time=" + timestamp() + "; elapsed-ms=" + elapsedMs(activeRun.licenseRequestStartedMs) + "; status=" + (activeRun.licenseHttpStatus === null ? "not exposed" : activeRun.licenseHttpStatus) + "; content-type=" + contentType + "; bytes=" + bytesLength(response.data) + "; body not recorded");
+    });
     instance.addEventListener("downloadfailed", function (event) {
-      if (!isCurrent(token) || !event || !event.request) return;
       var licenseType = window.shaka.net.NetworkingEngine.RequestType.LICENSE;
-      if (event.request.type !== licenseType) return;
+      if (!isCurrent(token) || !isLicenseDownloadEvent(event, licenseType)) return;
       var message = errorText(event.error || event);
-      if (!activeRun.licenseResponseReceived) {
-        var failure = event.error || event;
-        var statusCode = event.response && event.response.status;
-        if (!statusCode && failure.data && failure.data.length) {
-          failure.data.some(function (value) {
-            if (typeof value === "number" && value >= 100 && value <= 599) { statusCode = value; return true; }
-            return false;
-          });
-        }
-        var responseDetail = statusCode
-          ? "Server vrátil HTTP " + statusCode + "; Shaka nepřijal úspěšnou licenci. "
-          : "Do ukončení požadavku nebyla potvrzena HTTP odpověď serveru (síťová chyba nebo timeout). ";
-        setStep("license-challenge", "Odeslání license challenge", "warn", "Shaka zahájil LICENSE požadavek, ale dokončení přenosu nebylo potvrzeno.");
-        setStep("license-response", "HTTP odpověď licenčního serveru", "bad", responseDetail + message);
+      var statusCode = typeof event.httpResponseCode === "number" && event.httpResponseCode > 0 ? event.httpResponseCode : null;
+      if (statusCode !== null) {
+        activeRun.licenseHttpStatus = statusCode;
+        activeRun.licenseHttpResponseObserved = true;
+        setStep("license-response", "HTTP odpověď licenčního serveru", "bad", "HTTP " + statusCode + "; odpověď dorazila, ale Shaka ji odmítl jako úspěšnou licenci.");
+      } else {
+        activeRun.licenseTransportFailure = true;
+        setStep("license-response", "HTTP odpověď licenčního serveru", "warn", "HTTP status nebyl zpřístupněn. Shaka error: " + message + ". Síťová příčina může zůstat neprůhledná (např. CORS, DNS nebo TLS).");
       }
-      appendEvent("license downloadfailed", message);
+      setStep("license-challenge", "Příprava a předání license requestu", "warn", "Request filter skončil; skutečné opuštění prohlížeče nelze z této události dokázat.");
+      appendEvent("license downloadfailed", "time=" + timestamp() + "; elapsed-ms=" + elapsedMs(activeRun.licenseRequestStartedMs) + "; http=" + (statusCode === null ? "unavailable" : statusCode) + "; error=" + message);
     });
   }
   function configureLicenseObservation(instance, token) {
@@ -201,21 +279,36 @@
     var licenseType = window.shaka.net.NetworkingEngine.RequestType.LICENSE;
     engine.registerRequestFilter(function (type, request) {
       if (!isCurrent(token) || type !== licenseType) return;
-      activeRun.licenseRequestStarted = true;
-      activeRun.phase = "Odeslání license challenge";
-      var keySystem = instance.getKeySystem();
-      setStep("widevine-system", "Nalezení Widevine key system", keySystem === "com.widevine.alpha" ? "ok" : "warn", keySystem || "Shaka zatím nevrátil aktivní key system.");
-      setStep("license-challenge", "Odeslání license challenge", "warn", "LICENSE požadavek předán Shaka NetworkingEngine; čeká se na výsledek přenosu. Challenge bytes=" + bytesLength(request.body) + ". Payload se neukládá.");
-      setStep("license-response", "HTTP odpověď licenčního serveru", "running", "Čeká se na odpověď testovacího endpointu.");
-      appendEvent("license request filter", "challenge bytes=" + bytesLength(request.body) + "; payload nezaznamenán");
+      try {
+        activeRun.licenseRequestPrepared = true;
+        activeRun.licenseRequestAt = timestamp();
+        activeRun.licenseRequestStartedMs = Date.now();
+        activeRun.phase = "Příprava license requestu v Shaka NetworkingEngine";
+        var method = safeText(request && request.method || "unknown");
+        var target = request && request.uris && request.uris.length ? safeUrl(request.uris[0]) : "URL unavailable";
+        var keySystem = instance.getKeySystem();
+        setStep("widevine-system", "Nalezení Widevine key system", keySystem === "com.widevine.alpha" ? "ok" : "warn", keySystem || "Shaka zatím nevrátil aktivní key system.");
+        setStep("license-challenge", "Příprava a předání license requestu", "warn", "Request filter byl vyvolán; odeslání přes síť zatím není potvrzeno. čas=" + activeRun.licenseRequestAt + "; metoda=" + method + "; cíl=" + target + "; challenge bytes=" + bytesLength(request && request.body) + "; payload se neukládá.");
+        setStep("license-response", "HTTP odpověď licenčního serveru", "running", "Shaka připravil request; čeká se na síťovou událost.");
+        appendEvent("license request filter", "time=" + activeRun.licenseRequestAt + "; method=" + method + "; target=" + target + "; challenge bytes=" + bytesLength(request && request.body) + "; payload nezaznamenán");
+      } catch (observerError) {
+        try { appendEvent("request observer error (ignored)", errorText(observerError)); } catch (ignore) { /* Never block the license request on diagnostics. */ }
+      }
     });
     engine.registerResponseFilter(function (type, response) {
       if (!isCurrent(token) || type !== licenseType) return;
-      activeRun.licenseResponseReceived = true;
-      activeRun.phase = "Přijetí licence CDM";
-      setStep("license-challenge", "Odeslání license challenge", "ok", "Shaka obdržel odpověď na předaný LICENSE požadavek; payload challenge se nezaznamenává.");
-      setStep("license-response", "HTTP odpověď licenčního serveru", "ok", "Odpověď přijata; bytes=" + bytesLength(response.data) + ". Obsah odpovědi se nezaznamenává.");
-      appendEvent("license response filter", "response bytes=" + bytesLength(response.data) + "; payload nezaznamenán");
+      try {
+        activeRun.licenseHttpResponseObserved = true;
+        activeRun.licenseResponsePassedToCdm = true;
+        activeRun.licenseResponseAt = timestamp();
+        activeRun.licenseHttpStatus = typeof response.status === "number" ? response.status : null;
+        activeRun.phase = "Přijetí licence CDM";
+        setStep("license-challenge", "Odeslání license challenge", "ok", "Síťová odpověď dorazila do Shaka response filteru; přesný okamžik odeslání browserem není vystaven.");
+        setStep("license-response", "HTTP odpověď licenčního serveru", "ok", "Úspěšná odpověď prošla response filterem v čase " + activeRun.licenseResponseAt + "; HTTP " + (activeRun.licenseHttpStatus === null ? "status nedostupný" : activeRun.licenseHttpStatus) + "; bytes=" + bytesLength(response.data) + ". Obsah odpovědi se nezaznamenává.");
+        appendEvent("license response filter", "time=" + activeRun.licenseResponseAt + "; elapsed-ms=" + elapsedMs(activeRun.licenseRequestStartedMs) + "; http=" + (activeRun.licenseHttpStatus === null ? "unavailable" : activeRun.licenseHttpStatus) + "; response bytes=" + bytesLength(response.data) + "; payload nezaznamenán");
+      } catch (observerError) {
+        try { appendEvent("response observer error (ignored)", errorText(observerError)); } catch (ignore) { /* Never block response processing on diagnostics. */ }
+      }
     });
   }
   async function destroyPlayer() {
@@ -346,7 +439,7 @@
   async function startWidevineTest() {
     if (running || !clearPlaybackObserved) return;
     var token = ++runId;
-    activeRun = { token: token, kind: "drm", phase: "Načtení Widevine manifestu a výběr key systemu", fatal: false, cancelled: false, licenseRequestStarted: false, licenseResponseReceived: false, licenseAccepted: false };
+    activeRun = { token: token, kind: "drm", phase: "Načtení Widevine manifestu a výběr key systemu", fatal: false, cancelled: false, licenseRequestPrepared: false, licenseHttpResponseObserved: false, licenseResponsePassedToCdm: false, licenseTransportFailure: false, licenseHttpStatus: null, licenseAccepted: false };
     running = true;
     stage = "drm";
     drmButton.disabled = true;
@@ -381,7 +474,7 @@
       }
     } catch (error) {
       if (isCurrent(token)) {
-        if (!activeRun.licenseRequestStarted) {
+        if (!activeRun.licenseRequestPrepared) {
           setStep("license-challenge", "Odeslání license challenge", "warn", "Challenge nebyl předán NetworkingEngine; chyba nastala při manifestu nebo výběru key systemu.");
           setStep("license-response", "HTTP odpověď licenčního serveru", "warn", "Požadavek na licenci nebyl zahájen.");
         }

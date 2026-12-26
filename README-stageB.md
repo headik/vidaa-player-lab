@@ -1,4 +1,4 @@
-# Etapa B · přehrávání Widevine (návrh 0.4.0)
+# Etapa B · diagnostika Widevine (0.4.2)
 
 Etapa B je samostatný modul `stage-b.js`. Nenačítá Shaka ani média automaticky; práce začne až po kliknutí na tlačítko **Spustit přehrávací testy · Etapa B**.
 
@@ -12,11 +12,15 @@ Etapa B je samostatný modul `stage-b.js`. Nenačítá Shaka ani média automati
 
 ## Stavy licence a chyby
 
-UI zobrazuje zvlášť předání license challenge do Shaka NetworkingEngine, HTTP odpověď endpointu a přijetí licence Widevine CDM. Dokud NetworkingEngine nedostane skutečný LICENSE požadavek, challenge zůstává ve stavu „zatím nezačal“. Pokud požadavek skončí bez potvrzené odpovědi, report to výslovně označí jako nepotvrzenou HTTP odpověď a uvede přesnou chybu Shaka. HTTP chybu rozlišuje, je-li k dispozici její status.
+UI odděluje přípravu requestu v Shaka filteru, dostupné HTTP události a přijetí licence CDM. Vyvolání request filteru samo o sobě nedokazuje, že požadavek opustil browser. Odpověď v události `downloadheadersreceived` potvrzuje, že odpovědní hlavičky dorazily; `downloadcompleted` a response filter poskytují bezpečnější stav kompletní odpovědi. HTTP status a `Content-Type` se zobrazí jen pokud je Shaka zpřístupní; query parametry URL se odstraňují.
 
-Fatální chyba uloží fázi selhání a zablokuje pozdější přepis chybového stavu událostmi přehrávače. Zastavení během načítání zneplatní staré události, počká na dokončení připojování přehrávače a následně ho zničí.
+Download události se filtrují podle `event.requestType`, jak Shaka událost dokumentuje. Samotný `event.request` je objekt požadavku a nemá být považován za nositele typu události. Diagnostické request/response filtry mají ochranný `try/catch`, aby chyba zobrazování metadat nezrušila licenční přenos.
 
-Challenge ani obsah licenční odpovědi se neukládají ani nevypisují; zaznamená se pouze jejich délka. Neprobíhá upload diagnostických výsledků. Pro manifest, segmenty a licenci je nastaven jeden pokus s 20sekundovým timeoutem.
+Síťová chyba bez statusu se označí jako neprůhledná; aplikace netvrdí, že jde o CORS, DNS nebo TLS, pokud to browser/Shaka spolehlivě neposkytne. Chyba Shaka 6007 s vnořeným 1006 se označí jako chyba request filteru, ale nelze určit, který filter ji vyhodil. Pro Shaka 1002/1003 se zachová bezpečně dostupná příčina nebo timeout. HTTP odpověď a CDM přijetí jsou samostatné stavy.
+
+Fatální chyba uloží fázi selhání a zablokuje pozdější přepis chybového stavu; následně pozastaví video a zničí Shaka přehrávač. Stop během načítání zneplatní staré události a uklidí přehrávač. Challenge, session ID, initData, odpověď licence, cookies a autorizační hlavičky se neukládají ani nevypisují. Zaznamená se pouze délka payloadu a bezpečný allowlist metadat. Žádné diagnostické výsledky se neodesílají.
+
+Timeout pro síťové požadavky je 20 sekund a Shaka má jeden pokus. V implementaci není zvláštní watchdog na 12 sekund; samotná uživatelem pozorovaná délka kolem 12 sekund proto neurčuje příčinu.
 
 ## MSE a skutečné přehrání
 
@@ -27,3 +31,5 @@ Challenge ani obsah licenční odpovědi se neukládají ani nevypisují; zaznam
 Oficiální Shaka dokumentace uvádí veřejný Sintel Widevine manifest s `no_auth` endpointem jako testovací dvojici. Živá dostupnost endpointů nebyla ověřena z pracovního prostředí; aplikace ji zjistí až při ručním spuštění na TV. Shaka označuje podporu Widevine na Hisense jako neotestovanou. `Player.isBrowserSupported()` tedy není zárukou DRM kompatibility tohoto modelu.
 
 Používají se veřejné testovací zdroje, žádný Vodafone endpoint ani účet. Aplikace neobchází DRM, nezískává ani neukládá klíče a nemění systém televizoru. Cloudflare Pages nejsou nasazeny a změny nejsou commitnuty do `main`.
+
+Lokální simulace (bez sítě a bez skutečného DRM) spustíš příkazem `node --test tests/stage-b.test.js`. Pokrývá HTTP 200/403/500, síťovou chybu, timeout, odmítnutí CDM, chybu před license requestem / při výběru systému, chybu 6007/1006, Stop během požadavku a opožděné události starého běhu.

@@ -1,6 +1,6 @@
 # VIDAA DRM & Player Lab
 
-Statická diagnostická aplikace, návrh verze `0.4.0`. Etapa A zachovává testovací konfigurace z verze 0.3.0. Etapa B je samostatný modul `stage-b.js`; spustí se až kliknutím na tlačítko přehrávacích testů.
+Statická diagnostická aplikace. Etapa A zůstává beze změny. Etapa B je samostatný modul `stage-b.js`; spustí se až kliknutím na tlačítko přehrávacích testů. Diagnostické opravy Stage B jsou ve větvi `stage-b-v0.4.2`.
 
 ## Etapa A · diagnostika
 
@@ -21,13 +21,15 @@ Používá se připnutý Shaka Player `4.16.61` z HTTPS CDN a `Player.isBrowserS
 
 Report rozlišuje:
 
-- předání license challenge Shaka NetworkingEngine;
-- HTTP odpověď testovacího licenčního serveru;
+- přípravu license requestu v Shaka NetworkingEngine;
+- síťovou/HTTP odpověď, pokud ji Shaka zpřístupní, včetně statusu a `Content-Type`;
 - potvrzení licence událostí `drmsessionupdate`.
 
 Tlačítko Přehrát zůstává u DRM videa vypnuté až do potvrzení CDM. Pokud test selže, zobrazí se fáze a přesná chyba. Fatální chyba se nepřepíše pozdějšími událostmi. Požadavky mají jeden pokus a timeout 20 sekund; aplikace je automaticky neopakuje.
 
-Challenge a odpověď licence se neukládají ani nevypisují; zaznamenávají se pouze jejich délky. Žádné diagnostické výsledky se neodesílají. Používají se pouze veřejné testovací zdroje Shaka; nejsou použity Vodafone endpointy ani účty.
+Challenge, odpověď licence, session ID, initData, cookies ani autorizační hlavičky se neukládají ani nevypisují; zaznamenávají se pouze délky payloadů a bezpečná metadata. Žádné diagnostické výsledky se neodesílají. Používají se pouze veřejné testovací zdroje Shaka; nejsou použity Vodafone endpointy ani účty.
+
+Lokální mock testy Stage B spustíš příkazem `node --test tests/stage-b.test.js`. Testy nevytvářejí síťový provoz ani skutečné DRM session.
 
 ## Spuštění a omezení
 
