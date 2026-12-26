@@ -1,28 +1,36 @@
 # VIDAA DRM & Player Lab
 
-Statická read-only aplikace pro Etapu A, verze `0.3.0`. Neobsahuje backend, streamy, licence ani externí závislosti.
+Statická diagnostická aplikace, návrh verze `0.4.0`. Etapa A zachovává testovací konfigurace z verze 0.3.0. Etapa B je samostatný modul `stage-b.js`; spustí se až kliknutím na tlačítko přehrávacích testů.
 
-## Diagnostika
+## Etapa A · diagnostika
 
-- Prostředí browseru včetně `isSecureContext` a pouze původu URL (`origin`, bez cesty, query a fragmentu).
-- MSE a HTML5 video se vyhodnocují odděleně: samostatná dostupnost `MediaSource.isTypeSupported()`, samostatný výsledek pro každý MIME typ a samostatný `HTMLVideoElement.canPlayType()`.
-- HLS je testováno pouze přes `canPlayType()` jako nativní HTML5 video.
-- fMP4 položka je pouze MIME/codec probe pro MP4 segmenty. Netestuje DASH manifest ani přehrávání.
-- EME volá pouze `requestMediaKeySystemAccess()`. Nevolá `createMediaKeys()`, nevytváří session, nepožaduje licenci a nepřehrává média.
-- Použitá PlayReady ID: `com.microsoft.playready.recommendation`, `com.microsoft.playready.recommendation.3000` a oddělený legacy experiment `com.microsoft.playready`.
-- EME obsahuje zvláštní audio-only, video-only a audio+video konfigurace. Widevine zkouší odděleně audio `SW_SECURE_CRYPTO` / video `SW_SECURE_DECODE` a audio `HW_SECURE_CRYPTO` / video `HW_SECURE_ALL`.
-- PlayReady robustness pokusy zkouší samostatně pro audio a video. Kombinovaná konfigurace nastavuje robustness jen videu a audio nechává bez požadavku. Tyto pokusy jsou experimentální.
-- Přijaté ID ani konfigurace nedokazují security level.
-- EME se při nepotvrzeném secure contextu přeskočí s varováním. Takový výsledek není považován za nepodporu DRM.
+- Zaznamenává prostředí browseru včetně `isSecureContext` a původu URL bez cesty, query a fragmentu.
+- MSE a HTML5 video vyhodnocuje odděleně: `MediaSource.isTypeSupported()` a `HTMLVideoElement.canPlayType()` mají samostatné výsledky.
+- HLS testuje pouze jako nativní HTML5 video přes `canPlayType()`.
+- fMP4 položka je MIME/codec probe pro MP4 segmenty; netestuje DASH manifest ani přehrávání.
+- EME testuje `requestMediaKeySystemAccess()`; nevytváří MediaKeys ani session, nežádá licenci a nepřehrává média.
+- Widevine a PlayReady konfigurace zahrnují oddělené audio-only, video-only a combined případy. Robustness požadavky jsou u audio a videa oddělené.
+- Při chybějícím secure contextu EME testy přeskočí s varováním. Přijatá konfigurace nedokazuje funkční DRM ani bezpečnostní úroveň.
+- Výsledky lze zobrazit v Report Mode, exportovat lokálně jako JSON nebo otevřít v kompletním protokolu.
 
-Každý EME výsledek uchová požadovanou konfiguraci, přijatou konfiguraci (pokud existuje), klasifikaci a přesný název/zprávu chyby. Odmítnutí je varování, ne definitivní důkaz chybějící podpory.
+## Etapa B · přehrávání
 
-## Ovládání a export
+Etapa B nejprve načte veřejné nechráněné DASH video Shaka `angel-one`. Po ručním stisku Přehrát a ověření skutečného postupu obrazu se zpřístupní samostatné tlačítko Widevine. Teprve jeho stisk spustí Widevine manifest a standardní EME licenci.
 
-Všechny ovládací prvky jsou dostupné z klávesnice/dálkového ovladače. Během běhu se zobrazuje stav a počet dokončených testů. Opakované spuštění začne s čistými výsledky. Po dokončení lze otevřít Report Mode: souhrnná stránka a přehledné stránky po nejvýše šesti výsledcích. Report čte pouze výsledky aktuálního běhu v paměti. Zobrazuje prostředí, MSE/HTML5 video, HLS, Widevine, PlayReady a MediaCapabilities včetně požadované a přijaté konfigurace a přesných chyb. JSON export a kompletní protokol zůstávají dostupné.
+Používá se připnutý Shaka Player `4.16.61` z HTTPS CDN a `Player.isBrowserSupported()`. Předběžná kontrola `avc1.4D401F` je označena jako MIME/codec probe a sama neblokuje přehrání ani nepotvrzuje podporu streamu. Skutečné použití MSE se vyhodnocuje samostatně při načtení.
 
-Export JSON obsahuje verzi aplikace, čas, prostředí a výsledky. JSON se vytváří a stahuje lokálně. Report ani export nic neodesílá na server.
+Report rozlišuje:
 
-## Spuštění
+- předání license challenge Shaka NetworkingEngine;
+- HTTP odpověď testovacího licenčního serveru;
+- potvrzení licence událostí `drmsessionupdate`.
 
-Otevřít `index.html` na HTTPS hostingu. Pro EME je potřeba secure context. Nasazení nebylo provedeno. Etapa B zůstává samostatná v `stage-b/`, není importována a tlačítko přehrávání zůstává vypnuté.
+Tlačítko Přehrát zůstává u DRM videa vypnuté až do potvrzení CDM. Pokud test selže, zobrazí se fáze a přesná chyba. Fatální chyba se nepřepíše pozdějšími událostmi. Požadavky mají jeden pokus a timeout 20 sekund; aplikace je automaticky neopakuje.
+
+Challenge a odpověď licence se neukládají ani nevypisují; zaznamenávají se pouze jejich délky. Žádné diagnostické výsledky se neodesílají. Používají se pouze veřejné testovací zdroje Shaka; nejsou použity Vodafone endpointy ani účty.
+
+## Spuštění a omezení
+
+Otevřít `index.html` na HTTPS hostingu. Shaka knihovna se načte až po kliknutí na Etapu B. Testy vyžadují internetové připojení televizoru; domácí server není potřeba. Podpora DRM na konkrétním modelu Hisense není zaručena a musí se ověřit přímo na zařízení.
+
+Tato složka a odpovídající ZIP jsou pouze návrh. Cloudflare Pages nebyly aktualizovány a commit do `main` nebyl proveden.

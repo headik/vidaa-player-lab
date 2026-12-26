@@ -1,7 +1,7 @@
 (function () {
   "use strict";
 
-  var APP_VERSION = "0.3.0";
+  var APP_VERSION = "0.4.0";
   var TIMEOUT_MS = 8000;
   var results = [];
   var runStartedAt = null;

@@ -17,7 +17,7 @@
 
     <section class="toolbar" aria-label="Ovládání diagnostiky">
       <button id="run-all" class="primary">Spustit všechny testy</button>
-      <button id="run-playback" disabled title="Přehrávací testy jsou oddělenou Etapou B.">Spustit přehrávací testy · Etapa B</button>
+      <button id="run-playback" class="primary" title="Po kliknutí se spustí nejprve veřejný nechráněný testovací stream.">Spustit přehrávací testy · Etapa B</button>
       <button id="show-report" hidden disabled>Zobrazit report</button>
       <button id="export-json">Exportovat JSON</button>
       <button id="toggle-log" aria-expanded="false">Zobrazit kompletní protokol</button>
@@ -42,6 +42,24 @@
       </nav>
       <button id="hide-report" class="report-back">Zpět k výsledkům</button>
     </section>
+    <section id="stage-b" class="stage-b" aria-label="Etapa B přehrávacích testů" hidden>
+      <p class="eyebrow">ODDĚLENÝ TEST · SPUŠTĚNÝ POUZE KLIKNUTÍM</p>
+      <h2>Etapa B · přehrávání a Widevine DRM</h2>
+      <p class="stage-b-note">Nejdřív se načte veřejné nechráněné DASH video. Widevine test a odeslání standardní license challenge začne až po kliknutí na tlačítko Widevine.</p>
+      <p id="stage-b-status" class="stage-b-status" role="status" aria-live="polite">Test ještě nebyl spuštěn.</p>
+      <video id="stage-b-video" controls playsinline preload="none" aria-label="Testovací video"></video>
+      <div class="stage-b-controls" aria-label="Ovládání testu">
+        <button id="stage-b-play" disabled>Přehrát</button>
+        <button id="stage-b-drm" class="primary" disabled>Spustit Widevine test</button>
+        <button id="stage-b-stop" disabled>Test zastavit</button>
+      </div>
+      <h3>Postup testu</h3>
+      <ol id="stage-b-steps" class="stage-b-steps"></ol>
+      <details class="stage-b-events">
+        <summary>Události a chyby Shaka Player</summary>
+        <pre id="stage-b-event-log">Zatím bez událostí.</pre>
+      </details>
+    </section>
     <section id="full-log" class="log-panel" hidden>
       <h2>Kompletní protokol</h2>
       <pre id="log-output">Zatím bez výsledků.</pre>
@@ -49,5 +67,6 @@
     <footer>Výsledky zůstávají v této stránce. Export JSON se stáhne do zařízení; žádná analytika ani síťový backend nejsou použity.</footer>
   </main>
   <script src="lab.js"></script>
+  <script src="stage-b.js"></script>
 </body>
 </html>
